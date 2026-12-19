@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MengBao\MEBMobAI;
 
 use MengBao\MEBMobAI\Command\MEBMACommand;
+use MengBao\MEBMobAI\Component\HealthBarManager;
 use MengBao\MEBMobAI\Component\MobAIManager;
 use MengBao\MEBMobAI\Entity\MobRegistry;
 use MengBao\MEBMobAI\Entity\MEBZombie;
@@ -40,6 +41,9 @@ class Main extends PluginBase
         $this->vanillaAIConfig = new Config($this->getDataFolder() . "vanilla_mob_ai.yml", Config::YAML);
         $this->customAIConfig = new Config($this->getDataFolder() . "custom_mob_ai.yml", Config::YAML);
 
+        // 血条管理器：统一维护所有 AI 生物的血条显示
+        HealthBarManager::init($this->getConfig());
+
         $this->mobRegistry = new MobRegistry();
         $this->command = new MEBMACommand($this);
         $this->formFactory = new FormFactory($this);
@@ -54,10 +58,11 @@ class Main extends PluginBase
         // 注册默认生物
         $this->registerDefaultMobs();
 
-        // 注册定时任务更新所有AI
+        // 注册定时任务更新所有AI与血条
         $this->getScheduler()->scheduleRepeatingTask(new \pocketmine\scheduler\ClosureTask(
             function(): void {
                 MobAIManager::updateAll();
+                HealthBarManager::updateAll();
             }
         ), 1); // 每tick更新
     }
@@ -65,6 +70,16 @@ class Main extends PluginBase
     public function onDisable(): void
     {
         MobAIManager::clearAll();
+        HealthBarManager::clearAll();
+    }
+
+    /**
+     * 重载配置时同步血条开关
+     */
+    public function reloadConfig(): void
+    {
+        parent::reloadConfig();
+        HealthBarManager::reload();
     }
 
     public function onCommand(CommandSender $sender, Command $command, string $label, array $args): bool

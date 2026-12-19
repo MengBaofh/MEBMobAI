@@ -20,8 +20,8 @@ abstract class AIEntity extends Living
     /** @var Action[] 动作队列 */
     private array $actionQueue = [];
 
-    /** 动作队列最大容量 */
-    private int $maxActionQueueSize = 10;
+    /** 动作队列最大容量（Phase 3 学习路线需批量注入 waypoint，扩容到 32） */
+    private int $maxActionQueueSize = 32;
 
     /** 当前正在执行的动作 */
     private ?Action $currentAction = null;
@@ -29,8 +29,12 @@ abstract class AIEntity extends Living
     /** 目标实体 */
     private ?Entity $targetEntity = null;
 
-    /** 持续行为（每tick检查并更新） */
-    private $behavior = null;
+    /**
+     * 持续行为链：元素为 [Behavior, priority]，按 priority 升序保存。
+     * 低优先级（原版基础行为）先执行，高优先级（学习策略）后执行并覆盖运动控制。
+     * @var array<int, array{0: \MengBao\MEBMobAI\Behavior\Behavior, 1: int}>
+     */
+    private array $behaviors = [];
 
     protected function initEntity(CompoundTag $nbt): void
     {
@@ -88,6 +92,9 @@ abstract class AIEntity extends Living
                 $this->setHealth($this->getMaxHealth());
             }
         }
+
+        // 自定义 AI 生物不走 MobAIManager::attachAI，在这里单独注册血条
+        \MengBao\MEBMobAI\Component\HealthBarManager::attach($this);
     }
 
     /**
@@ -194,6 +201,20 @@ abstract class AIEntity extends Living
     }
 
     /**
+     * 是否正在被自定义 AI（动作队列 / 持续行为）接管。
+     *
+     * MobAIManager 的基础行为层每 tick 也会写 setMotion()，
+     * 自定义 AI 正在工作时基础行为必须让位，否则会覆盖队列动作的运动控制。
+     * 队列清空且无 Behavior 后基础行为自动恢复，保证"不编排也会动"。
+     */
+    public function hasActiveCustomAI(): bool
+    {
+        return $this->currentAction !== null
+            || count($this->actionQueue) > 0
+            || count($this->behaviors) > 0;
+    }
+
+    /**
      * 设置动作队列最大容量
      */
     public function setMaxActionQueueSize(int $size): void
@@ -226,27 +247,81 @@ abstract class AIEntity extends Living
     }
 
     /**
-     * 设置持续行为
+     * 添加持续行为（可叠加多个）。
+     *
+     * 优先级约定：
+     *   0  = 原版式基础行为（MobAIComponent）
+     *   10 = 常规自定义行为（如 ChaseAndAttackBehavior）
+     *   20 = 学习策略行为（LearnedBehavior）
+     * 高优先级后执行，可覆盖低优先级写入的运动。
      */
-    public function setBehavior($behavior): void
+    public function addBehavior(\MengBao\MEBMobAI\Behavior\Behavior $behavior, int $priority = 10): void
     {
-        $this->behavior = $behavior;
+        // 幂等：同一行为实例不重复挂载（实体重新加载时 spawn 事件可能多次触发）
+        foreach ($this->behaviors as $entry) {
+            if ($entry[0] === $behavior) {
+                return;
+            }
+        }
+        $this->behaviors[] = [$behavior, $priority];
+        usort($this->behaviors, static fn(array $a, array $b): int => $a[1] <=> $b[1]);
     }
 
     /**
-     * 获取持续行为
+     * 移除指定行为
      */
-    public function getBehavior()
+    public function removeBehavior(\MengBao\MEBMobAI\Behavior\Behavior $behavior): void
     {
-        return $this->behavior;
+        foreach ($this->behaviors as $i => $entry) {
+            if ($entry[0] === $behavior) {
+                unset($this->behaviors[$i]);
+                $this->behaviors = array_values($this->behaviors);
+                return;
+            }
+        }
     }
 
     /**
-     * 清除持续行为
+     * 获取全部行为（按优先级升序，低→高）
+     * @return \MengBao\MEBMobAI\Behavior\Behavior[]
+     */
+    public function getBehaviors(): array
+    {
+        return array_map(static fn(array $entry) => $entry[0], $this->behaviors);
+    }
+
+    /**
+     * 清空全部行为
+     */
+    public function clearBehaviors(): void
+    {
+        $this->behaviors = [];
+    }
+
+    /**
+     * 设置单一持续行为（兼容旧接口：清空后添加，优先级 10）
+     */
+    public function setBehavior(\MengBao\MEBMobAI\Behavior\Behavior $behavior): void
+    {
+        $this->clearBehaviors();
+        $this->addBehavior($behavior, 10);
+    }
+
+    /**
+     * 获取最高优先级的行为（兼容旧接口）
+     */
+    public function getBehavior(): ?\MengBao\MEBMobAI\Behavior\Behavior
+    {
+        $behaviors = $this->getBehaviors();
+        return $behaviors === [] ? null : $behaviors[count($behaviors) - 1];
+    }
+
+    /**
+     * 清除全部行为（兼容旧接口）
      */
     public function clearBehavior(): void
     {
-        $this->behavior = null;
+        $this->clearBehaviors();
     }
 
     /**
@@ -278,20 +353,14 @@ abstract class AIEntity extends Living
         $hasUpdate = parent::entityBaseTick($tickDiff);
 
         if ($this->isAlive()) {
-            // 清除原版可能施加的运动，确保只受动作队列控制
-            // 如果没有动作队列在执行，才允许自然运动
-            if ($this->currentAction === null && count($this->actionQueue) === 0) {
-                // 没有动作时，允许重力和摩擦力
-            } else {
-                // 有动作时，防止原版AI干扰
-                // 保持垂直方向的重力，但清除可能的水平干扰
+            // 行为链：低优先级（原版基础行为）先执行，高优先级（学习/自定义）后执行并覆盖。
+            foreach ($this->getBehaviors() as $behavior) {
+                if ($behavior->isActive()) {
+                    $behavior->update();
+                }
             }
 
-            // 更新持续行为
-            if ($this->behavior !== null && method_exists($this->behavior, 'update')) {
-                $this->behavior->update();
-            }
-
+            // 动作队列最后执行：手动编排的 Action 拥有最高运动控制权
             $hasUpdate = $this->updateActions() || $hasUpdate;
         }
 

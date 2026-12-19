@@ -12,6 +12,12 @@ zombie:
   # 生物类型（true为敌对生物，会自动攻击目标；false为友好生物，受到攻击后才会攻击目标）
   hostile: true
 
+  # 自动攻击的目标类型（完整类名）；不配置则默认只攻击玩家
+  # 创造模式玩家一律不会被攻击
+  target_types:
+    - 'pocketmine\player\Player'
+    - 'pocketmine\entity\Villager'
+
 # 蝙蝠
 bat:
   speed: 1.2

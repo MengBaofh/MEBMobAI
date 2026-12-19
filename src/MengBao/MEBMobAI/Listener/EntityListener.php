@@ -23,8 +23,9 @@ class EntityListener implements Listener
 
     public function __construct()
     {
+        $plugin = Main::getInstance();
         // 加载原版生物AI配置
-        $configPath = Main::getInstance()->getDataFolder() . "vanilla_mob_ai.yml";
+        $configPath = $plugin->getDataFolder() . "vanilla_mob_ai.yml";
         if (file_exists($configPath)) {
             $this->vanillaAIConfig = new Config($configPath, Config::YAML);
         }
@@ -46,7 +47,8 @@ class EntityListener implements Listener
             return;
         }
 
-        // 排除自定义AI实体（AIEntity），它们有自己的动作系统
+        // 自定义 AI 生物（AIEntity）的 Behavior 由刷怪点插件 MEBSpawner 决定挂载。
+        // MEBMobAI 只提供 Behavior 接口与实现，不在此自动设置基础行为。
         if ($entity instanceof \MengBao\MEBMobAI\Entity\AIEntity) {
             return;
         }

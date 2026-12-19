@@ -1,6 +1,10 @@
 # MEBMobAI 插件配置文件
 
-# 常规设置
-general:
-  # 这里可以添加其他全局配置
+# 说明：本插件只提供 Behavior 接口与实现，不自动为生物设置基础 Behavior。
+#       具体挂载由刷怪点插件 MEBSpawner 决定：
+#       基础Behavior(0) -> 自定义Behavior(10) -> 学习Behavior(20) -> 手动动作队列
+#       高优先级后执行并覆盖运动控制；学习策略通过 AIEntity::addBehavior() 注入。
 
+# 血条显示：统一为所有由 MEBMobAI 接管 AI 的生物在头顶显示血量
+# true = 显示（绿→黄→红随血量变化），false = 关闭
+health-bar: true

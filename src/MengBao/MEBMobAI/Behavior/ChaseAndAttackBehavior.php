@@ -13,7 +13,7 @@ use pocketmine\entity\Entity;
  * 持续追击行为
  * 当动作队列为空时自动重新添加追击动作
  */
-class ChaseAndAttackBehavior
+class ChaseAndAttackBehavior implements Behavior
 {
     private AIEntity $entity;
     private Entity $target;
@@ -57,5 +57,20 @@ class ChaseAndAttackBehavior
     public function setTarget(Entity $target): void
     {
         $this->target = $target;
+    }
+
+    public function getPriority(): int
+    {
+        return 10;
+    }
+
+    public function isActive(): bool
+    {
+        return true;
+    }
+
+    public function getName(): string
+    {
+        return "ChaseAndAttack";
     }
 }

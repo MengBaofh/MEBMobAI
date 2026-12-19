@@ -16,7 +16,7 @@ use MengBao\MEBMobAI\Entity\AIEntity;
 use MengBao\MEBMobAI\Entity\FlyingEntity;
 use MengBao\MEBMobAI\Entity\WalkingEntity;
 
-class MobAIComponent
+class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
 {
     private Living $entity;
     private bool $hostile = false;
@@ -57,6 +57,44 @@ class MobAIComponent
     public function getEntity(): Living
     {
         return $this->entity;
+    }
+
+    /**
+     * 当前锁定的攻击目标（只读）。
+     * 供上层学习行为复用：怪在追谁，就用学习路线追谁，
+     * 避免学习行为另起一套目标判定导致"只有玩家才触发"。
+     */
+    public function getTarget(): ?Entity
+    {
+        return $this->target !== null
+            && $this->target->isAlive()
+            && !$this->target->isClosed()
+            ? $this->target
+            : null;
+    }
+
+    /** 当前生效的目标类型类列表（只读副本） */
+    public function getTargetTypes(): array
+    {
+        return $this->targetTypes;
+    }
+
+    // ---------- Behavior 接口实现 ----------
+
+    /** 基础行为层，优先级最低；学习策略与手动动作队列可覆盖 */
+    public function getPriority(): int
+    {
+        return 0;
+    }
+
+    public function isActive(): bool
+    {
+        return true;
+    }
+
+    public function getName(): string
+    {
+        return "VanillaBase";
     }
 
     // 使用Living核心的Attribute系统获取速度

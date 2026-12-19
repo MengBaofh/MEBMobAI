@@ -1,0 +1,12 @@
+# 开发备份目录（不纳入版本管理）
+backup_*/
+_release_backup_*/
+
+# 运行时数据
+plugin_data/
+
+# 系统/编辑器临时文件
+.DS_Store
+Thumbs.db
+*.swp
+*~

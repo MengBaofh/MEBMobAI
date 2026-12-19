@@ -30,6 +30,9 @@ class MobAIManager
 
         $component = new MobAIComponent($entity, $hostile, $speed, $attackDamage, $targetTypes, $jumpHeight);
         self::$aiComponents[$entityId] = $component;
+
+        // 统一维护血条（由 config.yml 的 health-bar 开关控制）
+        HealthBarManager::attach($entity);
     }
 
     /**
@@ -38,6 +41,7 @@ class MobAIManager
     public static function removeAI(int $entityId): void
     {
         unset(self::$aiComponents[$entityId]);
+        HealthBarManager::detach($entityId);
     }
 
     /**
@@ -64,6 +68,12 @@ class MobAIManager
             // 检查MEBWorldProtect设置
             if (!self::canMobBehave($component->getEntity())) {
                 continue; // 被保护，不更新AI
+            }
+
+            // 自定义 AI 生物由 AIEntity 的 Behavior 链驱动（基础行为作为 priority=0 的 Behavior 挂载），
+            // scheduler 不再直接写 motion，避免与动作队列/学习行为抢占运动控制权
+            if ($component->getEntity() instanceof \MengBao\MEBMobAI\Entity\AIEntity) {
+                continue;
             }
 
             $component->update();
