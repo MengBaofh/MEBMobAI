@@ -1,6 +1,6 @@
 name: MEBMobAI
 main: MengBao\MEBMobAI\Main
-version: 1.0.2
+version: 1.0.3
 api: 5.0.0
 author: MengBao
 description: 强大的生物AI插件，支持自定义生物和原版生物AI行为

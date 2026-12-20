@@ -30,6 +30,25 @@ abstract class AIEntity extends Living
     private ?Entity $targetEntity = null;
 
     /**
+     * 头顶状态标签（由 Behavior 在每 tick 覆盖写入，供 HealthBarManager 拼到 nameTag）。
+     * 行为链按优先级执行：基础行为(0)先写，学习行为(20)后写覆盖，
+     * 因此学习行为处于 REPLAY 时可显示"寻路中"，其余状态回落到基础行为文本。
+     */
+    private string $aiStateLabel = '';
+
+    /** 设置本 tick 的 AI 状态文本（空串表示不显示） */
+    public function setAIStateLabel(string $label): void
+    {
+        $this->aiStateLabel = $label;
+    }
+
+    /** 读取当前 AI 状态文本 */
+    public function getAIStateLabel(): string
+    {
+        return $this->aiStateLabel;
+    }
+
+    /**
      * 持续行为链：元素为 [Behavior, priority]，按 priority 升序保存。
      * 低优先级（原版基础行为）先执行，高优先级（学习策略）后执行并覆盖运动控制。
      * @var array<int, array{0: \MengBao\MEBMobAI\Behavior\Behavior, 1: int}>

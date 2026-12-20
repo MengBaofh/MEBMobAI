@@ -6,6 +6,7 @@ namespace MengBao\MEBMobAI\Component;
 
 use pocketmine\entity\Living;
 use pocketmine\utils\Config;
+use MengBao\MEBMobAI\Entity\AIEntity;
 
 /**
  * 生物血条管理器
@@ -21,11 +22,15 @@ final class HealthBarManager
     private static bool $enabled = true;
     private static ?Config $config = null;
 
+    /** 是否在血条下方显示 AI 状态（寻路中/追击/巡逻等） */
+    private static bool $showState = true;
+
     /** 由 Main 在启用时调用，注入配置 */
     public static function init(Config $config): void
     {
         self::$config = $config;
         self::$enabled = (bool)$config->get("health-bar", true);
+        self::$showState = (bool)$config->get("health-bar-state", true);
     }
 
     /** 重新读取配置开关 */
@@ -34,6 +39,7 @@ final class HealthBarManager
         if (self::$config !== null) {
             self::$config->reload();
             self::$enabled = (bool)self::$config->get("health-bar", true);
+            self::$showState = (bool)self::$config->get("health-bar-state", true);
         }
     }
 
@@ -83,7 +89,16 @@ final class HealthBarManager
         $hp = (int)ceil($entity->getHealth());
         $max = $entity->getMaxHealth();
         $color = $hp <= $max / 4 ? '§c' : ($hp <= $max / 2 ? '§e' : '§a');
-        $entity->setNameTag("{$color}❤ {$hp}/{$max}");
+        $line = "{$color}❤ {$hp}/{$max}";
+
+        // 状态行：由 Behavior 每 tick 写入，血条开关关闭时也不单独显示状态
+        if (self::$showState && $entity instanceof AIEntity) {
+            $state = $entity->getAIStateLabel();
+            if ($state !== '') {
+                $line .= "\n§8§l{$state}";
+            }
+        }
+        $entity->setNameTag($line);
         $entity->setNameTagVisible(true);
         $entity->setNameTagAlwaysVisible(true);
     }

@@ -8,3 +8,7 @@
 # 血条显示：统一为所有由 MEBMobAI 接管 AI 的生物在头顶显示血量
 # true = 显示（绿→黄→红随血量变化），false = 关闭
 health-bar: true
+
+# 血条下方的 AI 状态行：寻路中(蓝) / 追击(红) / 巡逻(灰) / 逃跑(黄) / 愤怒(红)
+# 由各 Behavior 每 tick 上报，需 health-bar 也为 true；false = 只显示血量
+health-bar-state: true

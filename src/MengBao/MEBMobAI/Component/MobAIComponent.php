@@ -122,6 +122,20 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
 
         if (!$entity instanceof Living) return;
 
+        // 头顶状态（基础层）：每 tick 覆盖写入，学习行为可按需覆盖为"寻路中"。
+        // 不在这里清空标签——高优先级行为不写时自然回落到本层文本，避免 tick 顺序导致空窗。
+        if ($entity instanceof AIEntity) {
+            if ($this->fleeTimer > 0) {
+                $entity->setAIStateLabel('§e逃跑');
+            } elseif ($this->isAngry) {
+                $entity->setAIStateLabel('§c愤怒');
+            } elseif ($this->target !== null && $this->target->isAlive() && !$this->target->isClosed()) {
+                $entity->setAIStateLabel('§c追击');
+            } else {
+                $entity->setAIStateLabel('§7巡逻');
+            }
+        }
+
         // 应用原版生物特性
         \MengBao\MEBMobAI\Trait\VanillaMobTraits::applyVanillaTraits($entity);
 
