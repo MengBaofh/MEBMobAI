@@ -17,7 +17,7 @@ zombie:
   jump_height: 0.5
   target_types:
     - "pocketmine\\player\\Player"
-    - "pocketmine\\Entity\\Villager"
+    - "pocketmine\\entity\\Villager"
 
 skeleton:
   hostile: true

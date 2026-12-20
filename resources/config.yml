@@ -12,3 +12,12 @@ health-bar: true
 # 血条下方的 AI 状态行：寻路中(蓝) / 追击(红) / 巡逻(灰) / 逃跑(黄) / 愤怒(红)
 # 由各 Behavior 每 tick 上报，需 health-bar 也为 true；false = 只显示血量
 health-bar-state: true
+
+# 攻击不到目标时自动切换目标
+# 锁定目标后若连续 fail-seconds 秒未能命中（够不到 / 攻击被免疫），视为失败：
+# 把该目标加入黑名单并换其他目标；黑名单内的目标在 blacklist-seconds 秒内不再被选中。
+# 说明：中立生物被攻击后的愤怒反击目标不会触发换目标。
+target-switch:
+  enabled: true
+  fail-seconds: 5        # 连续多少秒未命中判为失败
+  blacklist-seconds: 10  # 失败目标拉黑时长（秒）

@@ -10,6 +10,7 @@ use pocketmine\entity\Attribute;
 use pocketmine\entity\Entity;
 use pocketmine\entity\Living;
 use pocketmine\math\Vector3;
+use pocketmine\Server;
 
 use MengBao\MEBMobAI\Main;
 use MengBao\MEBMobAI\Entity\AIEntity;
@@ -18,6 +19,8 @@ use MengBao\MEBMobAI\Entity\WalkingEntity;
 
 class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
 {
+    private const TPS = 20;
+
     private Living $entity;
     private bool $hostile = false;
     private bool $friendly = true;
@@ -29,10 +32,19 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
     private int $randomWalkTimer = 0;
     private float $randomWalkYaw = 0.0;
     private int $fleeTimer = 0;
+    private float $fleeBaseSpeed = 0.0;  // 逃跑加速前的原始速度，用于精确还原，避免叠加
     private float $jumpHeight = 0.5;
     private bool $isAngry = false;  // 是否处于愤怒状态（中立生物反击）
     private int $angerTimer = 0;    // 愤怒计时器（tick）
     private int $knockbackCooldown = 0;  // 击退冷却，防止AI立即覆盖击退效果
+
+    // 攻击不到目标自动切换目标
+    private bool $targetSwitchEnabled = true;
+    private int $targetFailTicks = 100;       // 连续多少 tick 未命中判为失败
+    private int $targetBlacklistTicks = 200;  // 失败目标拉黑时长
+    /** @var array<int, int> entityId => 解禁 tick */
+    private array $targetBlacklist = [];
+    private int $lastHitTick = 0;             // 上次对当前目标成功造成伤害的 tick
 
     public function __construct(Living $entity, bool $hostile, float $speed, float $attackDamage, array $targetTypes = [], float $jumpHeight = 0.5)
     {
@@ -48,6 +60,23 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
             $this->targetTypes = [Player::class];
         } else {
             $this->targetTypes = $targetTypes;
+        }
+
+        // 读取「攻击不到自动换目标」配置（从插件 config.yml，缺省值向后兼容）
+        // 配置项以秒为单位，这里 ×TPS 转回内部 tick；兼容旧版 tick 键名。
+        $plugin = Main::getInstance();
+        if ($plugin !== null) {
+            $cfg = $plugin->getConfig();
+            $switch = $cfg->get("target-switch", []);
+            $this->targetSwitchEnabled = (bool)($switch["enabled"] ?? true);
+            $failSeconds = $switch["fail-seconds"] ?? null;
+            $this->targetFailTicks = $failSeconds !== null
+                ? max(20, (int)round((float)$failSeconds * self::TPS))
+                : max(20, (int)($switch["fail-ticks"] ?? 100)); // 兼容旧 tick 键
+            $blacklistSeconds = $switch["blacklist-seconds"] ?? null;
+            $this->targetBlacklistTicks = $blacklistSeconds !== null
+                ? max(0, (int)round((float)$blacklistSeconds * self::TPS))
+                : max(0, (int)($switch["blacklist-ticks"] ?? 200)); // 兼容旧 tick 键
         }
 
         // 初始化时保存AI数据
@@ -161,8 +190,9 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         if ($this->fleeTimer > 0) {
             $this->fleeTimer--;
             if ($this->fleeTimer <= 0) {
-                // 逃跑结束，恢复正常速度
-                $this->entity->setMovementSpeed($this->entity->getMovementSpeed() / 1.5);
+                // 逃跑结束，精确还原加速前的原始速度（不再用 /1.5，避免多次受击叠加后降不回来）
+                $this->entity->setMovementSpeed($this->fleeBaseSpeed);
+                $this->fleeBaseSpeed = 0.0;
             } else {
                 $this->fleeFromAttacker();
             }
@@ -174,10 +204,41 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         if ($this->target !== null && $this->target->isAlive() && !$this->target->isClosed()) {
             $this->updateMove();
             $this->checkAttack();
+            $this->checkTargetSwitch();
         } else {
             $this->target = null;
             $this->randomWalk();
         }
+    }
+
+    /**
+     * 攻击不到目标时自动切换目标。
+     *
+     * 判定：距上次成功命中当前目标已超过 targetFailTicks（配置，默认 100=5秒）。
+     * 「成功命中」以 Entity::attack() 返回 true（伤害事件未被取消）为准——
+     * 够不到、隔墙、目标免疫/被保护插件挡下都会导致长期无命中。
+     * 命中失败后把该目标加入短期黑名单，清空目标让 checkTarget 改选其他目标。
+     * 中立生物的愤怒反击目标不参与切换（否则会丢失仇恨）。
+     */
+    private function checkTargetSwitch(): void
+    {
+        if (!$this->targetSwitchEnabled || $this->target === null) {
+            return;
+        }
+        if ($this->isAngry) {
+            return;
+        }
+        $now = Server::getInstance()->getTick();
+        if ($now - $this->lastHitTick < $this->targetFailTicks) {
+            return;
+        }
+        // 判定失败：拉黑当前目标，清空让它改选
+        $this->targetBlacklist[$this->target->getId()] = $now + $this->targetBlacklistTicks;
+        if ($this->entity instanceof Living) {
+            $this->entity->setTargetEntity(null);
+        }
+        $this->target = null;
+        $this->lastHitTick = $now;
     }
 
     private function updateTargetCheck(): void
@@ -201,6 +262,14 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         // 只有敌对生物才主动搜索目标
         if (!$this->hostile) return;
 
+        // 清理已过期的黑名单条目
+        $now = Server::getInstance()->getTick();
+        foreach ($this->targetBlacklist as $id => $unlockTick) {
+            if ($unlockTick <= $now) {
+                unset($this->targetBlacklist[$id]);
+            }
+        }
+
         $searchRange = $this->getFollowRange();
 
         $nearbyEntities = $this->entity->getWorld()->getNearbyEntities(
@@ -216,6 +285,11 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
             }
 
             if (!($entity instanceof Living) || !$entity->isAlive() || $entity->isClosed()) {
+                continue;
+            }
+
+            // 跳过攻击失败黑名单里的目标
+            if (isset($this->targetBlacklist[$entity->getId()])) {
                 continue;
             }
 
@@ -244,6 +318,10 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         }
 
         $this->target = $closestTarget;
+        if ($closestTarget !== null) {
+            // 新目标重新计时，避免沿用上一个目标的累积时间导致刚换就切
+            $this->lastHitTick = Server::getInstance()->getTick();
+        }
     }
 
     private function updateMove(): void
@@ -305,7 +383,12 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
             $damage
         );
 
+        // attack() 返回 void：内部会 call() 事件并在被取消时 return。
+        // 因此用事件是否被取消判定有效命中，未取消即命中，重置「攻击不到」计时。
         $this->target->attack($ev);
+        if (!$ev->isCancelled()) {
+            $this->lastHitTick = Server::getInstance()->getTick();
+        }
     }
 
     private function randomWalk(): void
@@ -435,11 +518,14 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         if (!$this->hostile && $attacker instanceof Living && $this->entity instanceof Living) {
             $this->target = $attacker;
             $this->entity->setTargetEntity($attacker);
-            $this->fleeTimer = 100;
 
-            // 逃跑时提速（速度x1.5）
-            $normalSpeed = $this->entity->getMovementSpeed();
-            $this->entity->setMovementSpeed($normalSpeed * 1.5);
+            // 只在首次进入逃跑时提速（速度 x1.5）；连续受击只刷新逃跑时长，不重复相乘。
+            // 记录加速前的原始速度，逃跑结束后精确还原，避免越跑越快。
+            if ($this->fleeTimer <= 0) {
+                $this->fleeBaseSpeed = $this->entity->getMovementSpeed();
+                $this->entity->setMovementSpeed($this->fleeBaseSpeed * 1.5);
+            }
+            $this->fleeTimer = 100;
         }
     }
 
@@ -468,6 +554,7 @@ class MobAIComponent implements \MengBao\MEBMobAI\Behavior\Behavior
         $this->target = $target;
         if ($target !== null && $this->entity instanceof Living) {
             $this->entity->setTargetEntity($target);
+            $this->lastHitTick = Server::getInstance()->getTick();
         }
     }
 
